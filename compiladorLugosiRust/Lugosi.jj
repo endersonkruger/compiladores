@@ -1,0 +1,838 @@
+/*
+ * Compilador da Linguagem Lugosi -> Rust
+ * Projeto de Compiladores - UFPel
+ *
+ * Etapas:
+ *   1. Análise léxica e sintática (JavaCC)
+ *   2. Tradução dirigida por sintaxe: as ações semânticas constroem a AST
+ *   3. Análise semântica sobre a AST (declarações, tipos, chamadas)
+ *   4. Geração de código Rust percorrendo a AST
+ *
+ * Uso:
+ *   javacc Lugosi.jj
+ *   javac *.java
+ *   java Lugosi programa.lug [saida.rs] [--ast]
+ *   rustc saida.rs && ./saida
+ */
+
+options {
+  STATIC = false;
+  UNICODE_INPUT = true;
+}
+
+PARSER_BEGIN(Lugosi)
+
+import java.io.*;
+import java.util.*;
+
+public class Lugosi {
+
+  public static void main(String[] args) {
+    String entrada = null;
+    String saida = null;
+    boolean mostrarAst = false;
+
+    for (String a : args) {
+      if (a.equals("--ast")) mostrarAst = true;
+      else if (entrada == null) entrada = a;
+      else if (saida == null) saida = a;
+    }
+
+    if (entrada == null) {
+      System.err.println("Uso: java Lugosi <programa.lug> [saida.rs] [--ast]");
+      System.exit(1);
+    }
+
+    if (saida == null) {
+      int ponto = entrada.lastIndexOf('.');
+      int barra = Math.max(entrada.lastIndexOf('/'), entrada.lastIndexOf('\\'));
+      saida = (ponto > barra ? entrada.substring(0, ponto) : entrada) + ".rs";
+    }
+
+    Programa prog;
+    try {
+      Lugosi parser = new Lugosi(new FileInputStream(entrada), "UTF-8");
+      prog = parser.Lugosi();
+    } catch (FileNotFoundException e) {
+      System.err.println("Arquivo não encontrado: " + entrada);
+      System.exit(1);
+      return;
+    } catch (ParseException e) {
+      System.err.println("Erro sintático: " + e.getMessage());
+      System.exit(1);
+      return;
+    } catch (TokenMgrError e) {
+      System.err.println("Erro léxico: " + e.getMessage());
+      System.exit(1);
+      return;
+    }
+
+    if (mostrarAst) {
+      System.out.println("===== AST =====");
+      System.out.println(prog);
+      System.out.println("===============");
+    }
+
+    Semantico sem = new Semantico();
+    sem.verificar(prog);
+    if (!sem.erros.isEmpty()) {
+      for (String e : sem.erros) System.err.println(e);
+      System.err.println(sem.erros.size() + " erro(s) semântico(s). Nenhum código foi gerado.");
+      System.exit(1);
+    }
+
+    String nomeFonte = new File(entrada).getName();
+    String codigo = new GeradorRust().gerar(prog, nomeFonte);
+
+    try {
+      Writer w = new OutputStreamWriter(new FileOutputStream(saida), "UTF-8");
+      w.write(codigo);
+      w.close();
+    } catch (IOException e) {
+      System.err.println("Não foi possível escrever " + saida + ": " + e.getMessage());
+      System.exit(1);
+    }
+
+    System.out.println("Código Rust gerado em " + saida);
+  }
+}
+
+/* =====================================================================
+ * Árvore Sintática Abstrata (AST)
+ * ===================================================================== */
+
+class Programa {
+  BlocoMain main;
+  ArrayList<Funcao> funcoes;
+
+  Programa(BlocoMain main, ArrayList<Funcao> funcoes) {
+    this.main = main;
+    this.funcoes = funcoes;
+  }
+
+  public String toString() {
+    StringBuilder sb = new StringBuilder("(Programa\n");
+    sb.append(main.toString()).append("\n");
+    for (Funcao f : funcoes) sb.append(f.toString()).append("\n");
+    return sb.append(")").toString();
+  }
+}
+
+class BlocoMain {
+  ArrayList<DeclVar> vars;
+  ArrayList<Comando> comandos;
+
+  BlocoMain(ArrayList<DeclVar> vars, ArrayList<Comando> comandos) {
+    this.vars = vars;
+    this.comandos = comandos;
+  }
+
+  public String toString() {
+    return "  (Main " + AST.lista(vars) + "\n" + AST.blocos(comandos, "    ") + ")";
+  }
+}
+
+class Funcao {
+  String tipo;
+  String nome;
+  ArrayList<DeclVar> params;
+  ArrayList<DeclVar> vars;
+  ArrayList<Comando> comandos;
+  int linha;
+
+  Funcao(String tipo, String nome, ArrayList<DeclVar> params,
+         ArrayList<DeclVar> vars, ArrayList<Comando> comandos, int linha) {
+    this.tipo = tipo;
+    this.nome = nome;
+    this.params = params;
+    this.vars = vars;
+    this.comandos = comandos;
+    this.linha = linha;
+  }
+
+  public String toString() {
+    return "  (Funcao " + tipo + " " + nome + " " + AST.lista(params) + " " + AST.lista(vars)
+        + "\n" + AST.blocos(comandos, "    ") + ")";
+  }
+}
+
+class DeclVar {
+  String tipo;
+  String nome;
+  int linha;
+
+  DeclVar(String tipo, String nome, int linha) {
+    this.tipo = tipo;
+    this.nome = nome;
+    this.linha = linha;
+  }
+
+  public String toString() { return "(" + tipo + " " + nome + ")"; }
+}
+
+/* ---------- Comandos ---------- */
+
+abstract class Comando {
+  int linha;
+}
+
+class CmdAtrib extends Comando {
+  String id;
+  Exp exp;
+  CmdAtrib(String id, Exp exp, int linha) { this.id = id; this.exp = exp; this.linha = linha; }
+  public String toString() { return "(Atrib " + id + " " + exp + ")"; }
+}
+
+class CmdChamada extends Comando {
+  String id;
+  ArrayList<Exp> args;
+  CmdChamada(String id, ArrayList<Exp> args, int linha) { this.id = id; this.args = args; this.linha = linha; }
+  public String toString() { return "(ChamadaCmd " + id + " " + AST.lista(args) + ")"; }
+}
+
+class CmdIf extends Comando {
+  Exp cond;
+  ArrayList<Comando> corpo;
+  CmdIf(Exp cond, ArrayList<Comando> corpo, int linha) { this.cond = cond; this.corpo = corpo; this.linha = linha; }
+  public String toString() { return "(If " + cond + " " + AST.lista(corpo) + ")"; }
+}
+
+class CmdWhile extends Comando {
+  Exp cond;
+  ArrayList<Comando> corpo;
+  CmdWhile(Exp cond, ArrayList<Comando> corpo, int linha) { this.cond = cond; this.corpo = corpo; this.linha = linha; }
+  public String toString() { return "(While " + cond + " " + AST.lista(corpo) + ")"; }
+}
+
+class CmdDoWhile extends Comando {
+  ArrayList<Comando> corpo;
+  Exp cond;
+  CmdDoWhile(ArrayList<Comando> corpo, Exp cond, int linha) { this.corpo = corpo; this.cond = cond; this.linha = linha; }
+  public String toString() { return "(DoWhile " + AST.lista(corpo) + " " + cond + ")"; }
+}
+
+class CmdReturn extends Comando {
+  Exp exp;
+  CmdReturn(Exp exp, int linha) { this.exp = exp; this.linha = linha; }
+  public String toString() { return "(Return " + exp + ")"; }
+}
+
+class CmdPrint extends Comando {
+  Exp exp;
+  CmdPrint(Exp exp, int linha) { this.exp = exp; this.linha = linha; }
+  public String toString() { return "(Print " + exp + ")"; }
+}
+
+/* ---------- Expressões ---------- */
+
+abstract class Exp {
+  int linha;
+  String tipo;   // preenchido pela análise semântica: "int" ou "bool"
+}
+
+class ExpBin extends Exp {
+  String op;
+  Exp esq, dir;
+  ExpBin(Exp esq, String op, Exp dir, int linha) { this.esq = esq; this.op = op; this.dir = dir; this.linha = linha; }
+  public String toString() { return "(" + op + " " + esq + " " + dir + ")"; }
+}
+
+class ExpId extends Exp {
+  String nome;
+  ExpId(String nome, int linha) { this.nome = nome; this.linha = linha; }
+  public String toString() { return nome; }
+}
+
+class ExpChamada extends Exp {
+  String nome;
+  ArrayList<Exp> args;
+  ExpChamada(String nome, ArrayList<Exp> args, int linha) { this.nome = nome; this.args = args; this.linha = linha; }
+  public String toString() { return "(Chamada " + nome + " " + AST.lista(args) + ")"; }
+}
+
+class ExpNum extends Exp {
+  String texto;
+  ExpNum(String texto, int linha) { this.texto = texto; this.linha = linha; }
+  public String toString() { return texto; }
+}
+
+class ExpBool extends Exp {
+  boolean valor;
+  ExpBool(boolean valor, int linha) { this.valor = valor; this.linha = linha; }
+  public String toString() { return valor ? "true" : "false"; }
+}
+
+class AST {
+  static String lista(List<?> xs) {
+    StringBuilder sb = new StringBuilder("[");
+    for (int i = 0; i < xs.size(); i++) {
+      if (i > 0) sb.append(" ");
+      sb.append(xs.get(i));
+    }
+    return sb.append("]").toString();
+  }
+
+  static String blocos(List<?> xs, String recuo) {
+    StringBuilder sb = new StringBuilder();
+    for (Object x : xs) sb.append(recuo).append(x).append("\n");
+    return sb.toString();
+  }
+}
+
+/* =====================================================================
+ * Análise semântica
+ *   - variáveis/parâmetros declarados antes do uso e sem duplicatas
+ *   - funções existentes, número e tipo dos argumentos
+ *   - tipos de atribuições, condições, operadores e returns
+ * ===================================================================== */
+
+class Semantico {
+  ArrayList<String> erros = new ArrayList<String>();
+  HashMap<String, Funcao> funcoes = new HashMap<String, Funcao>();
+  HashMap<String, String> escopo;   // nome -> tipo
+  Funcao atual;                     // null quando dentro do main
+
+  void erro(int linha, String msg) {
+    erros.add("Erro semântico (linha " + linha + "): " + msg);
+  }
+
+  void verificar(Programa p) {
+    // 1ª passada: assinaturas (permite chamar funções definidas depois)
+    for (Funcao f : p.funcoes) {
+      if (funcoes.containsKey(f.nome)) erro(f.linha, "função '" + f.nome + "' declarada mais de uma vez");
+      else funcoes.put(f.nome, f);
+    }
+
+    // main
+    atual = null;
+    escopo = new HashMap<String, String>();
+    declarar(p.main.vars);
+    comandos(p.main.comandos);
+
+    // funções
+    for (Funcao f : p.funcoes) {
+      atual = f;
+      escopo = new HashMap<String, String>();
+      declarar(f.params);
+      declarar(f.vars);
+      comandos(f.comandos);
+    }
+  }
+
+  void declarar(List<DeclVar> ds) {
+    for (DeclVar d : ds) {
+      if (escopo.containsKey(d.nome))
+        erro(d.linha, "'" + d.nome + "' declarado mais de uma vez no mesmo escopo");
+      else if (funcoes.containsKey(d.nome))
+        erro(d.linha, "'" + d.nome + "' já é o nome de uma função");
+      else
+        escopo.put(d.nome, d.tipo);
+    }
+  }
+
+  void comandos(List<Comando> cs) {
+    for (Comando c : cs) comando(c);
+  }
+
+  void comando(Comando c) {
+    if (c instanceof CmdAtrib) {
+      CmdAtrib a = (CmdAtrib) c;
+      String tv = escopo.get(a.id);
+      String te = exp(a.exp);
+      if (tv == null) erro(a.linha, "variável '" + a.id + "' não declarada");
+      else if (te != null && !tv.equals(te))
+        erro(a.linha, "atribuição de valor " + te + " à variável '" + a.id + "' do tipo " + tv);
+    } else if (c instanceof CmdChamada) {
+      CmdChamada ch = (CmdChamada) c;
+      chamada(ch.id, ch.args, ch.linha);
+    } else if (c instanceof CmdIf) {
+      CmdIf i = (CmdIf) c;
+      condicao(i.cond, "if");
+      comandos(i.corpo);
+    } else if (c instanceof CmdWhile) {
+      CmdWhile w = (CmdWhile) c;
+      condicao(w.cond, "while");
+      comandos(w.corpo);
+    } else if (c instanceof CmdDoWhile) {
+      CmdDoWhile d = (CmdDoWhile) c;
+      comandos(d.corpo);
+      condicao(d.cond, "do-while");
+    } else if (c instanceof CmdReturn) {
+      CmdReturn r = (CmdReturn) c;
+      String t = exp(r.exp);
+      if (atual != null && t != null && !t.equals(atual.tipo))
+        erro(r.linha, "função '" + atual.nome + "' retorna " + atual.tipo + ", mas o return tem tipo " + t);
+    } else if (c instanceof CmdPrint) {
+      exp(((CmdPrint) c).exp);
+    }
+  }
+
+  void condicao(Exp e, String onde) {
+    String t = exp(e);
+    if (t != null && !t.equals("bool"))
+      erro(e.linha, "a condição do " + onde + " deve ser bool, mas é " + t);
+  }
+
+  String chamada(String nome, List<Exp> args, int linha) {
+    ArrayList<String> tipos = new ArrayList<String>();
+    for (Exp a : args) tipos.add(exp(a));
+
+    Funcao f = funcoes.get(nome);
+    if (f == null) {
+      erro(linha, escopo.containsKey(nome)
+          ? "'" + nome + "' é uma variável, não uma função"
+          : "função '" + nome + "' não declarada");
+      return null;
+    }
+    if (f.params.size() != args.size()) {
+      erro(linha, "função '" + nome + "' espera " + f.params.size()
+          + " argumento(s), mas recebeu " + args.size());
+    } else {
+      for (int i = 0; i < args.size(); i++) {
+        String esperado = f.params.get(i).tipo;
+        String recebido = tipos.get(i);
+        if (recebido != null && !esperado.equals(recebido))
+          erro(linha, "argumento " + (i + 1) + " de '" + nome + "' deve ser "
+              + esperado + ", mas é " + recebido);
+      }
+    }
+    return f.tipo;
+  }
+
+  /* devolve o tipo da expressão (ou null se houve erro) e anota e.tipo */
+  String exp(Exp e) {
+    String t = null;
+    if (e instanceof ExpNum) {
+      ExpNum n = (ExpNum) e;
+      t = "int";
+      if (n.texto.indexOf('.') < 0 && n.texto.indexOf('E') < 0) {
+        if (new java.math.BigInteger(n.texto).compareTo(java.math.BigInteger.valueOf(Long.MAX_VALUE)) > 0)
+          erro(n.linha, "literal " + n.texto + " não cabe em um inteiro de 64 bits");
+      }
+    } else if (e instanceof ExpBool) {
+      t = "bool";
+    } else if (e instanceof ExpId) {
+      ExpId id = (ExpId) e;
+      t = escopo.get(id.nome);
+      if (t == null) {
+        if (funcoes.containsKey(id.nome))
+          erro(id.linha, "'" + id.nome + "' é uma função; use " + id.nome + "(...) para chamá-la");
+        else
+          erro(id.linha, "variável '" + id.nome + "' não declarada");
+      }
+    } else if (e instanceof ExpChamada) {
+      ExpChamada c = (ExpChamada) e;
+      t = chamada(c.nome, c.args, c.linha);
+    } else if (e instanceof ExpBin) {
+      ExpBin b = (ExpBin) e;
+      String te = exp(b.esq);
+      String td = exp(b.dir);
+      String op = b.op;
+      if (op.equals("+") || op.equals("-") || op.equals("*") || op.equals("/")) {
+        operandos(b, te, td, "int");
+        t = "int";
+      } else if (op.equals("<") || op.equals(">")) {
+        operandos(b, te, td, "int");
+        t = "bool";
+      } else if (op.equals("&&") || op.equals("||")) {
+        operandos(b, te, td, "bool");
+        t = "bool";
+      } else { // ==
+        if (te != null && td != null && !te.equals(td))
+          erro(b.linha, "'==' compara valores de tipos diferentes (" + te + " e " + td + ")");
+        t = "bool";
+      }
+    }
+    e.tipo = t;
+    return t;
+  }
+
+  void operandos(ExpBin b, String te, String td, String esperado) {
+    if ((te != null && !te.equals(esperado)) || (td != null && !td.equals(esperado)))
+      erro(b.linha, "operador '" + b.op + "' exige operandos " + esperado
+          + " (recebeu " + te + " e " + td + ")");
+  }
+}
+
+/* =====================================================================
+ * Geração de código Rust
+ *   int  -> i64          bool -> bool
+ *   variáveis: let mut, inicializadas com 0 / false
+ *   while       -> while cond { ... }
+ *   do-while    -> loop { ...; if !cond { break; } }
+ *   print(e)    -> println!("{}", e);
+ *   return no main -> std::process::exit(e)  (int) / return (bool)
+ * ===================================================================== */
+
+class GeradorRust {
+  StringBuilder sb = new StringBuilder();
+  int nivel = 0;
+  Funcao atual;
+
+  static final HashSet<String> RESERVADAS = new HashSet<String>(Arrays.asList(
+      "as", "break", "const", "continue", "crate", "else", "enum", "extern", "fn",
+      "for", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+      "ref", "self", "Self", "static", "struct", "super", "trait", "type",
+      "unsafe", "use", "where", "async", "await", "dyn", "abstract", "become",
+      "box", "final", "macro", "override", "priv", "typeof", "unsized",
+      "virtual", "yield", "try", "gen", "union",
+      "Some", "None", "Ok", "Err"));
+
+  /* Identificadores Lugosi nunca terminam em '_', então acrescentar '_'
+     a uma palavra reservada do Rust nunca colide com outro nome do programa. */
+  static String nome(String id) {
+    return RESERVADAS.contains(id) ? id + "_" : id;
+  }
+
+  static String tipo(String t) { return t.equals("int") ? "i64" : "bool"; }
+
+  static String padrao(String t) { return t.equals("int") ? "0" : "false"; }
+
+  void linha(String s) {
+    if (s.length() > 0)
+      for (int i = 0; i < nivel; i++) sb.append("    ");
+    sb.append(s).append("\n");
+  }
+
+  String gerar(Programa p, String fonte) {
+    linha("// Código gerado automaticamente pelo compilador Lugosi -> Rust");
+    linha("// Programa de origem: " + fonte);
+    linha("#![allow(unused_mut, unused_variables, unused_assignments, unused_parens,");
+    linha("         unreachable_code, dead_code, non_snake_case, while_true)]");
+    linha("");
+
+    atual = null;
+    linha("fn main() {");
+    nivel++;
+    vars(p.main.vars);
+    comandos(p.main.comandos);
+    nivel--;
+    linha("}");
+
+    for (Funcao f : p.funcoes) {
+      linha("");
+      funcao(f);
+    }
+    return sb.toString();
+  }
+
+  void funcao(Funcao f) {
+    atual = f;
+    StringBuilder ps = new StringBuilder();
+    for (int i = 0; i < f.params.size(); i++) {
+      DeclVar d = f.params.get(i);
+      if (i > 0) ps.append(", ");
+      // 'mut' porque em Lugosi um parâmetro pode receber atribuição
+      ps.append("mut ").append(nome(d.nome)).append(": ").append(tipo(d.tipo));
+    }
+    linha("fn " + nome(f.nome) + "(" + ps + ") -> " + tipo(f.tipo) + " {");
+    nivel++;
+    vars(f.vars);
+    comandos(f.comandos);
+    boolean terminaComReturn = !f.comandos.isEmpty()
+        && f.comandos.get(f.comandos.size() - 1) instanceof CmdReturn;
+    if (!terminaComReturn)
+      linha("panic!(\"a função '" + f.nome + "' terminou sem executar return\")");
+    nivel--;
+    linha("}");
+  }
+
+  void vars(List<DeclVar> ds) {
+    for (DeclVar d : ds)
+      linha("let mut " + nome(d.nome) + ": " + tipo(d.tipo) + " = " + padrao(d.tipo) + ";");
+    if (!ds.isEmpty()) linha("");
+  }
+
+  void comandos(List<Comando> cs) {
+    for (Comando c : cs) comando(c);
+  }
+
+  void comando(Comando c) {
+    if (c instanceof CmdAtrib) {
+      CmdAtrib a = (CmdAtrib) c;
+      linha(nome(a.id) + " = " + exp(a.exp, true) + ";");
+    } else if (c instanceof CmdChamada) {
+      CmdChamada ch = (CmdChamada) c;
+      linha(nome(ch.id) + "(" + args(ch.args) + ");");
+    } else if (c instanceof CmdIf) {
+      CmdIf i = (CmdIf) c;
+      linha("if " + exp(i.cond, true) + " {");
+      bloco(i.corpo);
+      linha("}");
+    } else if (c instanceof CmdWhile) {
+      CmdWhile w = (CmdWhile) c;
+      linha("while " + exp(w.cond, true) + " {");
+      bloco(w.corpo);
+      linha("}");
+    } else if (c instanceof CmdDoWhile) {
+      CmdDoWhile d = (CmdDoWhile) c;
+      linha("loop {");
+      bloco(d.corpo);
+      nivel++;
+      linha("if " + negar(d.cond) + " {");
+      nivel++;
+      linha("break;");
+      nivel--;
+      linha("}");
+      nivel--;
+      linha("}");
+    } else if (c instanceof CmdReturn) {
+      CmdReturn r = (CmdReturn) c;
+      if (atual != null) {
+        linha("return " + exp(r.exp, true) + ";");
+      } else if (r.exp.tipo.equals("int")) {
+        linha("std::process::exit(" + exp(r.exp, false) + " as i32);");
+      } else {
+        linha("let _ = " + exp(r.exp, true) + ";");
+        linha("return;");
+      }
+    } else if (c instanceof CmdPrint) {
+      linha("println!(\"{}\", " + exp(((CmdPrint) c).exp, true) + ");");
+    }
+  }
+
+  void bloco(List<Comando> cs) {
+    nivel++;
+    comandos(cs);
+    nivel--;
+  }
+
+  String negar(Exp e) {
+    // exp(e, false) já devolve parênteses em expressões binárias
+    return "!" + exp(e, false);
+  }
+
+  String args(List<Exp> es) {
+    StringBuilder s = new StringBuilder();
+    for (int i = 0; i < es.size(); i++) {
+      if (i > 0) s.append(", ");
+      s.append(exp(es.get(i), true));
+    }
+    return s.toString();
+  }
+
+  /* topo = true: omite os parênteses externos (contextos em que não são necessários) */
+  String exp(Exp e, boolean topo) {
+    if (e instanceof ExpBin) {
+      ExpBin b = (ExpBin) e;
+      String s = exp(b.esq, false) + " " + b.op + " " + exp(b.dir, false);
+      return topo ? s : "(" + s + ")";
+    } else if (e instanceof ExpId) {
+      return nome(((ExpId) e).nome);
+    } else if (e instanceof ExpChamada) {
+      ExpChamada c = (ExpChamada) e;
+      return nome(c.nome) + "(" + args(c.args) + ")";
+    } else if (e instanceof ExpNum) {
+      String t = ((ExpNum) e).texto;
+      if (t.indexOf('.') >= 0 || t.indexOf('E') >= 0)
+        // literal com fração/expoente: truncado para inteiro, como numa
+        // atribuição de double para int em C/Java
+        return "(" + t + "_f64 as i64)";
+      return t;
+    } else if (e instanceof ExpBool) {
+      return ((ExpBool) e).valor ? "true" : "false";
+    }
+    throw new RuntimeException("expressão desconhecida");
+  }
+}
+
+PARSER_END(Lugosi)
+
+/* =====================================================================
+ * Análise léxica
+ * ===================================================================== */
+
+SKIP :
+{
+  " " | "\t" | "\n" | "\r" | "\f"
+}
+
+/* palavras reservadas (vêm antes de TOKEN_id, logo têm prioridade) */
+TOKEN :
+{
+  < MAIN: "main" >
+| < VAR: "var" >
+| < INT: "int" >
+| < BOOL: "bool" >
+| < IF: "if" >
+| < WHILE: "while" >
+| < DO: "do" >
+| < RETURN: "return" >
+| < PRINT: "print" >
+| < FUNCTION: "function" >
+| < TRUE: "true" >
+| < FALSE: "false" >
+}
+
+/* símbolos */
+TOKEN :
+{
+  < ACHAVES: "{" >
+| < FCHAVES: "}" >
+| < APARENTESES: "(" >
+| < FPARENTESES: ")" >
+| < PONTOEVIRGULA: ";" >
+| < VIRGULA: "," >
+| < ATRIB: ":=" >
+| < SOMA: "+" >
+| < SUB: "-" >
+| < MULT: "*" >
+| < DIV: "/" >
+| < AND: "&&" >
+| < OR: "||" >
+| < MENOR: "<" >
+| < MAIOR: ">" >
+| < IGUAL: "==" >
+}
+
+TOKEN :
+{
+  < NUMLITERAL: <DIGITOS> ("." <DIGITOS>)? ("E" ("+" | "-")? <DIGITOS>)? >
+| < ID: <LETRA> (<LETRAOUDIGITO>)* ("_" (<LETRAOUDIGITO>)+)* >
+| < #LETRA: ["a"-"z", "A"-"Z"] >
+| < #DIGITO: ["0"-"9"] >
+| < #DIGITOS: (<DIGITO>)+ >
+| < #LETRAOUDIGITO: <LETRA> | <DIGITO> >
+}
+
+/* =====================================================================
+ * Análise sintática com ações semânticas que constroem a AST
+ * (recursões à esquerda da gramática original reescritas como repetições)
+ * ===================================================================== */
+
+// LUGOSI -> MAIN FUNC?
+Programa Lugosi() :
+{ BlocoMain m; ArrayList<Funcao> fs = new ArrayList<Funcao>(); Funcao f; }
+{
+  m = Main()
+  ( f = Func() { fs.add(f); } )*
+  <EOF>
+  { return new Programa(m, fs); }
+}
+
+// MAIN -> "main" "{" VARDECL SEQCOMANDOS "}"
+BlocoMain Main() :
+{ ArrayList<DeclVar> vs; ArrayList<Comando> cs; }
+{
+  <MAIN> <ACHAVES> vs = VarDecl() cs = SeqComandos() <FCHAVES>
+  { return new BlocoMain(vs, cs); }
+}
+
+// VARDECL -> VARDECL "var" TIPO TOKEN_id ";" | vazio
+ArrayList<DeclVar> VarDecl() :
+{ ArrayList<DeclVar> vs = new ArrayList<DeclVar>(); String t; Token id; }
+{
+  ( <VAR> t = Tipo() id = <ID> <PONTOEVIRGULA>
+      { vs.add(new DeclVar(t, id.image, id.beginLine)); } )*
+  { return vs; }
+}
+
+// TIPO -> "int" | "bool"
+String Tipo() :
+{}
+{
+  <INT> { return "int"; }
+| <BOOL> { return "bool"; }
+}
+
+// SEQCOMANDOS -> SEQCOMANDOS COMANDO | vazio
+ArrayList<Comando> SeqComandos() :
+{ ArrayList<Comando> cs = new ArrayList<Comando>(); Comando c; }
+{
+  ( c = Comando() { cs.add(c); } )*
+  { return cs; }
+}
+
+Comando Comando() :
+{ Token t; Exp e; ArrayList<Exp> args = new ArrayList<Exp>(); ArrayList<Comando> cs; }
+{
+  LOOKAHEAD(2)
+  t = <ID> <ATRIB> e = Exp() <PONTOEVIRGULA>
+  { return new CmdAtrib(t.image, e, t.beginLine); }
+
+| t = <ID> <APARENTESES> [ args = ListaExp() ] <FPARENTESES> <PONTOEVIRGULA>
+  { return new CmdChamada(t.image, args, t.beginLine); }
+
+| t = <IF> <APARENTESES> e = Exp() <FPARENTESES>
+  <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOEVIRGULA>
+  { return new CmdIf(e, cs, t.beginLine); }
+
+| t = <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <DO>
+  <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOEVIRGULA>
+  { return new CmdWhile(e, cs, t.beginLine); }
+
+| t = <DO> <ACHAVES> cs = SeqComandos() <FCHAVES>
+  <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <PONTOEVIRGULA>
+  { return new CmdDoWhile(cs, e, t.beginLine); }
+
+| t = <RETURN> e = Exp() <PONTOEVIRGULA>
+  { return new CmdReturn(e, t.beginLine); }
+
+| t = <PRINT> <APARENTESES> e = Exp() <FPARENTESES> <PONTOEVIRGULA>
+  { return new CmdPrint(e, t.beginLine); }
+}
+
+// EXP -> "(" EXP OP EXP ")" | FATOR
+Exp Exp() :
+{ Token t; Exp e1, e2; String op; }
+{
+  t = <APARENTESES> e1 = Exp() op = Op() e2 = Exp() <FPARENTESES>
+  { return new ExpBin(e1, op, e2, t.beginLine); }
+| e1 = Fator()
+  { return e1; }
+}
+
+// FATOR -> TOKEN_id | TOKEN_id "(" LISTAEXP? ")" | TOKEN_numliteral | "true" | "false"
+Exp Fator() :
+{ Token t; ArrayList<Exp> args = new ArrayList<Exp>(); }
+{
+  LOOKAHEAD(2)
+  t = <ID> <APARENTESES> [ args = ListaExp() ] <FPARENTESES>
+  { return new ExpChamada(t.image, args, t.beginLine); }
+| t = <ID>
+  { return new ExpId(t.image, t.beginLine); }
+| t = <NUMLITERAL>
+  { return new ExpNum(t.image, t.beginLine); }
+| t = <TRUE>
+  { return new ExpBool(true, t.beginLine); }
+| t = <FALSE>
+  { return new ExpBool(false, t.beginLine); }
+}
+
+// OP -> "+" | "-" | "*" | "/" | "&&" | "||" | "<" | ">" | "=="
+String Op() :
+{ Token t; }
+{
+  ( t = <SOMA> | t = <SUB> | t = <MULT> | t = <DIV> | t = <AND>
+  | t = <OR> | t = <MENOR> | t = <MAIOR> | t = <IGUAL> )
+  { return t.image; }
+}
+
+// LISTAEXP -> EXP | LISTAEXP "," EXP
+ArrayList<Exp> ListaExp() :
+{ ArrayList<Exp> es = new ArrayList<Exp>(); Exp e; }
+{
+  e = Exp() { es.add(e); }
+  ( <VIRGULA> e = Exp() { es.add(e); } )*
+  { return es; }
+}
+
+// FUNC -> FUNC "function" TIPO TOKEN_id "(" LISTAARG? ")" "{" VARDECL SEQCOMANDOS "}" | ...
+Funcao Func() :
+{ Token t; String tipo; ArrayList<DeclVar> ps = new ArrayList<DeclVar>();
+  ArrayList<DeclVar> vs; ArrayList<Comando> cs; }
+{
+  <FUNCTION> tipo = Tipo() t = <ID>
+  <APARENTESES> [ ps = ListaArg() ] <FPARENTESES>
+  <ACHAVES> vs = VarDecl() cs = SeqComandos() <FCHAVES>
+  { return new Funcao(tipo, t.image, ps, vs, cs, t.beginLine); }
+}
+
+// LISTAARG -> TIPO TOKEN_id | LISTAARG "," TIPO TOKEN_id
+ArrayList<DeclVar> ListaArg() :
+{ ArrayList<DeclVar> ps = new ArrayList<DeclVar>(); String tp; Token t; }
+{
+  tp = Tipo() t = <ID> { ps.add(new DeclVar(tp, t.image, t.beginLine)); }
+  ( <VIRGULA> tp = Tipo() t = <ID> { ps.add(new DeclVar(tp, t.image, t.beginLine)); } )*
+  { return ps; }
+}

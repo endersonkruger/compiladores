@@ -1,0 +1,111 @@
+main {
+  var int n;
+  var int i;
+  var int soma;
+  var int base;
+  var bool achou;
+
+  n := 10;
+  print(fatorial(5));
+
+  i := 0;
+  while (((i < n) || (i == n))) do {
+    print(fib(i));
+    i := (i + 1);
+  };
+
+  print(mdc(84, 36));
+
+  soma := 0;
+  i := 1;
+  do {
+    if (ehPrimo(i)) {
+      soma := (soma + i);
+    };
+    i := (i + 1);
+  } while ((i < 30));
+  print(soma);
+
+  base := 2.5E1;
+  print(potencia(2, base));
+
+  achou := (ehPrimo(97) && (potencia(2, 10) > 1000));
+  print(achou);
+
+  mostraTabuada(7);
+}
+
+function int fatorial(int n) {
+  if ((n < 2)) {
+    return 1;
+  };
+  return (n * fatorial((n - 1)));
+}
+
+function int fib(int n) {
+  var int a;
+  var int b;
+  var int t;
+  var int k;
+  a := 0;
+  b := 1;
+  k := 0;
+  while ((k < n)) do {
+    t := (a + b);
+    a := b;
+    b := t;
+    k := (k + 1);
+  };
+  return a;
+}
+
+function int resto(int a, int b) {
+  return (a - ((a / b) * b));
+}
+
+function int mdc(int a, int b) {
+  var int r;
+  while ((b > 0)) do {
+    r := resto(a, b);
+    a := b;
+    b := r;
+  };
+  return a;
+}
+
+function bool ehPrimo(int n) {
+  var int d;
+  var bool primo;
+  if ((n < 2)) {
+    return false;
+  };
+  primo := true;
+  d := 2;
+  while ((primo && ((d * d) < (n + 1)))) do {
+    if ((resto(n, d) == 0)) {
+      primo := false;
+    };
+    d := (d + 1);
+  };
+  return primo;
+}
+
+function int potencia(int b, int e) {
+  var int r;
+  r := 1;
+  while ((e > 0)) do {
+    r := (r * b);
+    e := (e - 1);
+  };
+  return r;
+}
+
+function int mostraTabuada(int n) {
+  var int i;
+  i := 1;
+  do {
+    print((n * i));
+    i := (i + 1);
+  } while ((i < 11));
+  return 0;
+}

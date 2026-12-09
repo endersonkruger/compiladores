@@ -1,0 +1,17 @@
+# Código Java gerado pelo javacc
+*.java
+
+# Bytecode gerado pelo javac
+*.class
+
+# Código Rust gerado pelo compilador Lugosi
+*.rs
+
+# Executáveis gerados pelo rustc
+exemplo1
+exemplo2
+*.exe
+*.pdb
+
+# Metadados que o Windows cria ao copiar arquivos para o WSL
+*:Zone.Identifier
