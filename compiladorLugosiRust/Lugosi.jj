@@ -1,29 +1,29 @@
-// STATIC = false faz o javacc gerar o parser como objeto normal, ai da pra fazer new Lugosi(...)
-options {
-  STATIC = false;
-}
-
 PARSER_BEGIN(Lugosi)
-
 import java.io.*;
 import java.util.*;
-
 public class Lugosi {
 
   // pra usar roda java Lugosi programa.lug
-  // faz o parse montando a AST, percorre a arvore gerando o rust e salva em programa.rs.
-  // se tiver erro lexico ou sintatico a exceçao do javacc ja mostra a linha e a coluna
-  public static void main(String[] args) throws Exception {
-    Lugosi parser = new Lugosi(new FileInputStream(args[0]));
-    Programa prog = parser.Lugosi();
-
-    // troca o .lug do final por .rs (se nao tiver .lug so acrescenta o .rs)
-    String saida = args[0].replaceAll("\\.lug$", "") + ".rs";
-    PrintWriter w = new PrintWriter(saida);
-    w.print(new GeradorRust().gerar(prog));
-    w.close();
-    System.out.println("Código Rust gerado em " + saida);
+  // faz o parse montando a AST, percorre a arvore gerando o rust e salva em programa.rs
+  public static void main(String args[]) throws IOException {
+    Lugosi compilador = new Lugosi(new FileInputStream(args[0]));
+    try {
+      Programa prog = compilador.Lugosi();
+      // troca o .lug do final por .rs (se nao tiver .lug so acrescenta o .rs)
+      String saida = args[0].replaceAll("\\.lug$", "") + ".rs";
+      PrintWriter w = new PrintWriter(saida);
+      w.print(new GeradorRust().gerar(prog));
+      w.close();
+      System.out.println("Código Rust gerado em " + saida);
+    } catch (ParseException e) {
+      System.out.println("Erro sintatico: " + e.getMessage());
+      System.exit(1);
+    } catch (TokenMgrError e) {
+      System.out.println("Erro lexico: " + e.getMessage());
+      System.exit(1);
+    }
   }
+
 }
 
 /* Arvore Sintatica Abstrata (AST) */
@@ -322,86 +322,71 @@ class GeradorRust {
 
 PARSER_END(Lugosi)
 
-/* Analise lexica */
-
-// espaço em branco e quebra de linha sao so separadores, o parser nem ve
 SKIP :
 {
-  " " | "\t" | "\n" | "\r" | "\f"
+  " "
+| "\t"
+| "\n"
+| "\r"
 }
 
-/* palavras reservadas (vem antes de TOKEN_id) */
-// quando um texto casa com dois tokens do mesmo tamanho o javacc fica com o que foi
-// declarado primeiro, por isso "while" vira WHILE e nao ID. ja "whilex" vira ID
-// porque o javacc sempre pega o maior match
 TOKEN :
 {
-  < MAIN: "main" >
-| < VAR: "var" >
-| < INT: "int" >
-| < BOOL: "bool" >
-| < IF: "if" >
-| < WHILE: "while" >
-| < DO: "do" >
-| < RETURN: "return" >
-| < PRINT: "print" >
-| < FUNCTION: "function" >
-| < TRUE: "true" >
-| < FALSE: "false" >
+  <MAIN: "main">
+| <ACHAVES: "{">
+| <FCHAVES: "}">
+| <VAR: "var">
+| <INT: "int">
+| <BOOL: "bool">
+| <IF: "if">
+| <WHILE: "while">
+| <DO: "do">
+| <RETURN: "return">
+| <PRINT: "print">
+| <TRUE: "true">
+| <FALSE: "false">
+| <FUNCTION: "function">
 }
 
-/* simbolos */
 TOKEN :
 {
-  < ACHAVES: "{" >
-| < FCHAVES: "}" >
-| < APARENTESES: "(" >
-| < FPARENTESES: ")" >
-| < PONTOEVIRGULA: ";" >
-| < VIRGULA: "," >
-| < ATRIB: ":=" >
-| < SOMA: "+" >
-| < SUB: "-" >
-| < MULT: "*" >
-| < DIV: "/" >
-| < AND: "&&" >
-| < OR: "||" >
-| < MENOR: "<" >
-| < MAIOR: ">" >
-| < IGUAL: "==" >
+  <APARENTESES: "(">
+| <FPARENTESES: ")">
+| <PONTOVIRGULA: ";">
+| <VIRGULA: ",">
+| <ATRIBUICAO: ":=">
+| <SOMA: "+">
+| <SUB: "-">
+| <MULT: "*">
+| <DIV: "/">
+| <AND: "&&">
+| <OR: "||">
+| <MENOR: "<">
+| <MAIOR: ">">
+| <IGUAL: "==">
 }
 
-// os tokens com # sao privados, so servem pra montar os outros e nunca chegam no parser.
-// numero pode ter parte decimal e expoente (3.14E-2). identificador começa com letra e
-// pode ter _ no meio, mas nao no fim e nem dois seguidos
 TOKEN :
 {
-  < NUMLITERAL: <DIGITOS> ("." <DIGITOS>)? ("E" ("+" | "-")? <DIGITOS>)? >
-| < ID: <LETRA> (<LETRAOUDIGITO>)* ("_" (<LETRAOUDIGITO>)+)* >
-| < #LETRA: ["a"-"z", "A"-"Z"] >
+  < NUM: <DIGITOS> ( "." <DIGITOS> )? ( "E" ( "+" | "-" )? <DIGITOS> )? >
+| < ID: <LETRA> ( <LETRA> | <DIGITO> )* ( "_" ( <LETRA> | <DIGITO> )+ )* >
+| < #LETRA: ["a"-"z","A"-"Z"] >
 | < #DIGITO: ["0"-"9"] >
-| < #DIGITOS: (<DIGITO>)+ >
-| < #LETRAOUDIGITO: <LETRA> | <DIGITO> >
+| < #DIGITOS: ( <DIGITO> )+ >
+
 }
-
-/* Analise sintatica com açoes semanticas que constroem a AST */
-
-// cada nao-terminal vira um metodo que devolve o pedaço da AST dele. as regras que eram
-// recursivas a esquerda na gramatica (VARDECL, SEQCOMANDOS, FUNC...) foram escritas com
-// ( ... )* porque o javacc e LL e nao aceita recursao a esquerda
 
 // LUGOSI -> MAIN FUNC?
-Programa Lugosi() :
-{ BlocoMain m; ArrayList<Funcao> fs = new ArrayList<Funcao>(); Funcao f; }
+// Eliminada a recursao a esquerda
+Programa Lugosi () :
+{ BlocoMain m; Funcao f; ArrayList<Funcao> fs = new ArrayList<Funcao>(); }
 {
-  m = Main()
-  ( f = Func() { fs.add(f); } )*
-  <EOF>
+  m = Main() ( f = Func() { fs.add(f); } )* <EOF>
   { return new Programa(m, fs); }
 }
 
 // MAIN -> "main" "{" VARDECL SEQCOMANDOS "}"
-BlocoMain Main() :
+BlocoMain Main () :
 { ArrayList<DeclVar> vs; ArrayList<Comando> cs; }
 {
   <MAIN> <ACHAVES> vs = VarDecl() cs = SeqComandos() <FCHAVES>
@@ -409,16 +394,17 @@ BlocoMain Main() :
 }
 
 // VARDECL -> VARDECL "var" TIPO TOKEN_id ";" | vazio
-ArrayList<DeclVar> VarDecl() :
-{ ArrayList<DeclVar> vs = new ArrayList<DeclVar>(); String t; Token id; }
+// VARDECL -> ( "var" TIPO TOKEN_id ";" )*
+// Eliminada a recursao a esquerda
+ArrayList<DeclVar> VarDecl () :
+{ ArrayList<DeclVar> vs = new ArrayList<DeclVar>(); String tp; Token t; }
 {
-  ( <VAR> t = Tipo() id = <ID> <PONTOEVIRGULA>
-      { vs.add(new DeclVar(t, id.image)); } )*
+  ( <VAR> tp = Tipo() t = <ID> <PONTOVIRGULA> { vs.add(new DeclVar(tp, t.image)); } )*
   { return vs; }
 }
 
 // TIPO -> "int" | "bool"
-String Tipo() :
+String Tipo () :
 {}
 {
   <INT> { return "int"; }
@@ -426,46 +412,43 @@ String Tipo() :
 }
 
 // SEQCOMANDOS -> SEQCOMANDOS COMANDO | vazio
-ArrayList<Comando> SeqComandos() :
+// SEQCOMANDOS -> ( COMANDO )*
+// Eliminada a recursao a esquerda
+ArrayList<Comando> SeqComandos () :
 { ArrayList<Comando> cs = new ArrayList<Comando>(); Comando c; }
 {
   ( c = Comando() { cs.add(c); } )*
   { return cs; }
 }
 
-// atribuiçao e chamada começam as duas com ID, entao precisa do LOOKAHEAD(2) pra olhar
-// o token seguinte. ATRIB depois do ID quer dizer atribuiçao e APARENTESES quer dizer chamada
-Comando Comando() :
-{ Token t; Exp e; ArrayList<Exp> args = new ArrayList<Exp>(); ArrayList<Comando> cs; }
+Comando Comando () :
+{ Token t; Comando c; Exp e; ArrayList<Comando> cs; }
 {
-  LOOKAHEAD(2)
-  t = <ID> <ATRIB> e = Exp() <PONTOEVIRGULA>
-  { return new CmdAtrib(t.image, e); }
-
-| t = <ID> <APARENTESES> [ args = ListaExp() ] <FPARENTESES> <PONTOEVIRGULA>
-  { return new CmdChamada(t.image, args); }
-
-| <IF> <APARENTESES> e = Exp() <FPARENTESES>
-  <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOEVIRGULA>
+  t = <ID> c = ComandoId(t.image) { return c; }
+| <IF> <APARENTESES> e = Exp() <FPARENTESES> <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOVIRGULA>
   { return new CmdIf(e, cs); }
-
-| <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <DO>
-  <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOEVIRGULA>
+| <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <DO> <ACHAVES> cs = SeqComandos() <FCHAVES> <PONTOVIRGULA>
   { return new CmdWhile(e, cs); }
-
-| <DO> <ACHAVES> cs = SeqComandos() <FCHAVES>
-  <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <PONTOEVIRGULA>
+| <DO> <ACHAVES> cs = SeqComandos() <FCHAVES> <WHILE> <APARENTESES> e = Exp() <FPARENTESES> <PONTOVIRGULA>
   { return new CmdDoWhile(cs, e); }
-
-| <RETURN> e = Exp() <PONTOEVIRGULA>
+| <RETURN> e = Exp() <PONTOVIRGULA>
   { return new CmdReturn(e); }
-
-| <PRINT> <APARENTESES> e = Exp() <FPARENTESES> <PONTOEVIRGULA>
+| <PRINT> <APARENTESES> e = Exp() <FPARENTESES> <PONTOVIRGULA>
   { return new CmdPrint(e); }
 }
 
+// recebe o nome do ID que o Comando ja leu e ve se vem uma atribuiçao ou uma chamada
+Comando ComandoId (String id) :
+{ Exp e; ArrayList<Exp> args = new ArrayList<Exp>(); }
+{
+  <ATRIBUICAO> e = Exp() <PONTOVIRGULA>
+  { return new CmdAtrib(id, e); }
+| <APARENTESES> ( args = ListaExp() )? <FPARENTESES> <PONTOVIRGULA>
+  { return new CmdChamada(id, args); }
+}
+
 // EXP -> "(" EXP OP EXP ")" | FATOR
-Exp Exp() :
+Exp Exp () :
 { Exp e1, e2; String op; }
 {
   <APARENTESES> e1 = Exp() op = Op() e2 = Exp() <FPARENTESES>
@@ -475,16 +458,14 @@ Exp Exp() :
 }
 
 // FATOR -> TOKEN_id | TOKEN_id "(" LISTAEXP? ")" | TOKEN_numliteral | "true" | "false"
-// mesmo esquema do Comando, ID seguido de ( e chamada e ID sozinho e variavel
-Exp Fator() :
-{ Token t; ArrayList<Exp> args = new ArrayList<Exp>(); }
+// FATOR -> TOKEN_id ( "(" LISTAEXP? ")" )? | ...
+// args fica null quando nao vem parenteses depois do ID, ai e variavel e nao chamada
+Exp Fator () :
+{ Token t; ArrayList<Exp> args = null; }
 {
-  LOOKAHEAD(2)
-  t = <ID> <APARENTESES> [ args = ListaExp() ] <FPARENTESES>
-  { return new ExpChamada(t.image, args); }
-| t = <ID>
-  { return new ExpId(t.image); }
-| t = <NUMLITERAL>
+  t = <ID> ( <APARENTESES> { args = new ArrayList<Exp>(); } ( args = ListaExp() )? <FPARENTESES> )?
+  { if (args == null) return new ExpId(t.image); else return new ExpChamada(t.image, args); }
+| t = <NUM>
   { return new ExpNum(t.image); }
 | <TRUE>
   { return new ExpBool(true); }
@@ -493,7 +474,7 @@ Exp Fator() :
 }
 
 // OP -> "+" | "-" | "*" | "/" | "&&" | "||" | "<" | ">" | "=="
-String Op() :
+String Op () :
 { Token t; }
 {
   ( t = <SOMA> | t = <SUB> | t = <MULT> | t = <DIV> | t = <AND>
@@ -502,27 +483,30 @@ String Op() :
 }
 
 // LISTAEXP -> EXP | LISTAEXP "," EXP
-ArrayList<Exp> ListaExp() :
+// LISTAEXP -> EXP ( "," EXP )*
+// Eliminada a recursao a esquerda
+ArrayList<Exp> ListaExp () :
 { ArrayList<Exp> es = new ArrayList<Exp>(); Exp e; }
 {
-  e = Exp() { es.add(e); }
-  ( <VIRGULA> e = Exp() { es.add(e); } )*
+  e = Exp() { es.add(e); } ( <VIRGULA> e = Exp() { es.add(e); } )*
   { return es; }
 }
 
-// FUNC -> FUNC "function" TIPO TOKEN_id "(" LISTAARG? ")" "{" VARDECL SEQCOMANDOS "}" | ...
-Funcao Func() :
-{ Token t; String tipo; ArrayList<DeclVar> ps = new ArrayList<DeclVar>();
-  ArrayList<DeclVar> vs; ArrayList<Comando> cs; }
+// FUNC -> FUNC "function" ... | "function" ...
+// Lugosi() com ( Func() )*
+// Eliminada a recursao a esquerda
+Funcao Func () :
+{ Token t; String tp; ArrayList<DeclVar> ps = new ArrayList<DeclVar>(); ArrayList<DeclVar> vs; ArrayList<Comando> cs; }
 {
-  <FUNCTION> tipo = Tipo() t = <ID>
-  <APARENTESES> [ ps = ListaArg() ] <FPARENTESES>
+  <FUNCTION> tp = Tipo() t = <ID> <APARENTESES> ( ps = ListaArg() )? <FPARENTESES>
   <ACHAVES> vs = VarDecl() cs = SeqComandos() <FCHAVES>
-  { return new Funcao(tipo, t.image, ps, vs, cs); }
+  { return new Funcao(tp, t.image, ps, vs, cs); }
 }
 
 // LISTAARG -> TIPO TOKEN_id | LISTAARG "," TIPO TOKEN_id
-ArrayList<DeclVar> ListaArg() :
+// LISTAARG -> TIPO TOKEN_id ( "," TIPO TOKEN_id )*
+// Eliminada a recursao a esquerda
+ArrayList<DeclVar> ListaArg () :
 { ArrayList<DeclVar> ps = new ArrayList<DeclVar>(); String tp; Token t; }
 {
   tp = Tipo() t = <ID> { ps.add(new DeclVar(tp, t.image)); }

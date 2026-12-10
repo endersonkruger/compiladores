@@ -18,8 +18,8 @@ rustc exemplo1.rs                 # gera o executável
 
 ## Estrutura do compilador
 
-1. **Análise léxica/sintática**: tokens e regras seguem a especificação. As recursões à esquerda (VARDECL, SEQCOMANDOS, FUNC, LISTAEXP, LISTAARG) foram reescritas como repetições `( ... )*`, porque o JavaCC é LL. Onde as alternativas começam com `TOKEN_id` (atribuição × chamada, variável × chamada), a escolha é feita com `LOOKAHEAD(2)`.
-2. **Tradução dirigida por sintaxe**: cada produção devolve um nó da AST (`Programa`, `BlocoMain`, `Funcao`, `DeclVar`, `Cmd*`, `Exp*`).
+1. **Análise léxica/sintática**: é a mesma do trabalho 2 (`analisadorSintatico/Lugosi.jj`), com os mesmos tokens e regras. As recursões à esquerda (VARDECL, SEQCOMANDOS, FUNC, LISTAEXP, LISTAARG) foram reescritas como repetições `( ... )*`. As alternativas que começam com `TOKEN_id` foram fatoradas: o `Comando` lê o `ID` e chama `ComandoId` (atribuição ou chamada), e no `Fator` os parênteses depois do `ID` são opcionais (variável ou chamada).
+2. **Tradução dirigida por sintaxe**: foram adicionadas ações semânticas às regras do trabalho 2, e cada produção devolve um nó da AST (`Programa`, `BlocoMain`, `Funcao`, `DeclVar`, `Cmd*`, `Exp*`).
 3. **Geração de código** (`GeradorRust`): percorre a AST e grava o `.rs` com o mesmo nome do `.lug`.
 
 ## Mapeamento Lugosi → Rust
