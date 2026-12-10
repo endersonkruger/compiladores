@@ -1,4 +1,4 @@
-// STATIC = false faz o javacc gerar o parser como objeto normal, aí dá pra fazer new Lugosi(...)
+// STATIC = false faz o javacc gerar o parser como objeto normal, ai da pra fazer new Lugosi(...)
 options {
   STATIC = false;
 }
@@ -10,14 +10,14 @@ import java.util.*;
 
 public class Lugosi {
 
-  // uso: java Lugosi programa.lug
-  // faz o parse montando a AST, percorre a árvore gerando o rust e salva em programa.rs.
-  // se tiver erro léxico ou sintático a exceção do javacc já mostra a linha e a coluna
+  // pra usar roda java Lugosi programa.lug
+  // faz o parse montando a AST, percorre a arvore gerando o rust e salva em programa.rs.
+  // se tiver erro lexico ou sintatico a exceçao do javacc ja mostra a linha e a coluna
   public static void main(String[] args) throws Exception {
     Lugosi parser = new Lugosi(new FileInputStream(args[0]));
     Programa prog = parser.Lugosi();
 
-    // troca o .lug do final por .rs (se não tiver .lug só acrescenta o .rs)
+    // troca o .lug do final por .rs (se nao tiver .lug so acrescenta o .rs)
     String saida = args[0].replaceAll("\\.lug$", "") + ".rs";
     PrintWriter w = new PrintWriter(saida);
     w.print(new GeradorRust().gerar(prog));
@@ -26,11 +26,11 @@ public class Lugosi {
   }
 }
 
-/* Árvore Sintática Abstrata (AST) */
+/* Arvore Sintatica Abstrata (AST) */
 
-// cada classe aqui é um tipo de nó da árvore que o parser monta nas ações semânticas
+// cada classe aqui e um tipo de no da arvore que o parser monta nas açoes semanticas
 
-// raiz da árvore, o main e as funções que vêm depois dele
+// raiz da arvore, o main e as funçoes que vem depois dele
 class Programa {
   BlocoMain main;
   ArrayList<Funcao> funcoes;
@@ -68,7 +68,7 @@ class Funcao {
   }
 }
 
-// serve tanto pra var quanto pra parâmetro de função, os dois são só tipo e nome
+// serve tanto pra var quanto pra parametro de funçao, os dois sao so tipo e nome
 class DeclVar {
   String tipo;
   String nome;
@@ -82,7 +82,7 @@ class DeclVar {
 /* Comandos */
 
 // uma classe pra cada comando da linguagem. if, while e do-while guardam o corpo
-// como lista de comandos, já que o bloco entre chaves é só uma SeqComandos
+// como lista de comandos, ja que o bloco entre chaves e so uma SeqComandos
 abstract class Comando {}
 
 class CmdAtrib extends Comando {
@@ -91,7 +91,7 @@ class CmdAtrib extends Comando {
   CmdAtrib(String id, Exp exp) { this.id = id; this.exp = exp; }
 }
 
-// chamada de função usada como comando, tipo f(x); o retorno é descartado
+// chamada de funçao usada como comando, tipo f(x), o retorno e jogado fora
 class CmdChamada extends Comando {
   String id;
   ArrayList<Exp> args;
@@ -126,10 +126,10 @@ class CmdPrint extends Comando {
   CmdPrint(Exp exp) { this.exp = exp; }
 }
 
-/* Expressões */
+/* Expressoes */
 
-// na gramática toda operação binária vem entre parênteses, (a + b), então não tem
-// problema de precedência e o ExpBin sozinho serve pra todos os operadores
+// na gramatica toda operaçao binaria vem entre parenteses, (a + b), entao nao tem
+// problema de precedencia e o ExpBin sozinho serve pra todos os operadores
 abstract class Exp {}
 
 class ExpBin extends Exp {
@@ -149,7 +149,7 @@ class ExpChamada extends Exp {
   ExpChamada(String nome, ArrayList<Exp> args) { this.nome = nome; this.args = args; }
 }
 
-// o número fica guardado como texto porque pode ter parte decimal ou expoente (1.5E3)
+// o numero fica guardado como texto porque pode ter parte decimal ou expoente (1.5E3)
 class ExpNum extends Exp {
   String texto;
   ExpNum(String texto) { this.texto = texto; }
@@ -160,36 +160,36 @@ class ExpBool extends Exp {
   ExpBool(boolean valor) { this.valor = valor; }
 }
 
-/* Geração de código Rust
+/* Geraçao de codigo Rust
  *   int  -> i64          bool -> bool
- *   variáveis: let mut, inicializadas com 0 / false
+ *   variaveis viram let mut inicializadas com 0 / false
  *   while       -> while cond { ... }
- *   do-while    -> loop { ...; if !cond { break; } }
- *   print(e)    -> println!("{}", e);
- *   return no main -> std::process::exit(e)
+ *   do-while    -> loop { ... if !cond { break } }
+ *   print(e)    -> println!("{}", e)
+ *   return no main -> exit(e) que encerra o processo
  */
 
-// vai montando o código no sb linha por linha. nivel é a indentação atual (4 espaços
-// por nível) e atual diz se tá numa função ou no main, porque o return muda nos dois casos
+// vai montando o codigo no sb linha por linha. nivel e a indentaçao atual (4 espaços
+// por nivel) e atual diz se ta numa funçao ou no main, porque o return muda nos dois casos
 class GeradorRust {
   StringBuilder sb = new StringBuilder();
   int nivel = 0;
   Funcao atual;
 
-  // int vira i64. padrao é o valor inicial, porque no rust não dá pra ler variável sem inicializar
+  // int vira i64. padrao e o valor inicial, porque no rust nao da pra ler variavel sem inicializar
   static String tipo(String t) { return t.equals("int") ? "i64" : "bool"; }
 
   static String padrao(String t) { return t.equals("int") ? "0" : "false"; }
 
-  // escreve uma linha com a indentação do nível atual, linha vazia fica sem espaço
+  // escreve uma linha com a indentaçao do nivel atual, linha vazia fica sem espaço
   void linha(String s) {
     if (s.length() > 0)
       for (int i = 0; i < nivel; i++) sb.append("    ");
     sb.append(s).append("\n");
   }
 
-  // primeiro o main e depois as funções. o #![allow(...)] é pro rustc não encher de
-  // warning, já que o código gerado põe mut em tudo, parênteses sobrando etc
+  // primeiro o main e depois as funçoes. o #![allow(...)] e pro rustc nao encher de
+  // warning, ja que o codigo gerado poe mut em tudo, parenteses sobrando etc
   String gerar(Programa p) {
     linha("#![allow(unused_mut, unused_variables, unused_assignments, unused_parens,");
     linha("         unreachable_code, dead_code, non_snake_case, while_true)]");
@@ -210,14 +210,14 @@ class GeradorRust {
     return sb.toString();
   }
 
-  // a função tem que terminar com return, senão o rust não compila
+  // a funçao tem que terminar com return, senao o rust nao compila
   void funcao(Funcao f) {
     atual = f;
     StringBuilder ps = new StringBuilder();
     for (int i = 0; i < f.params.size(); i++) {
       DeclVar d = f.params.get(i);
       if (i > 0) ps.append(", ");
-      // 'mut' porque em Lugosi um parâmetro pode receber atribuição
+      // 'mut' porque em Lugosi um parametro pode receber atribuiçao
       ps.append("mut ").append(d.nome).append(": ").append(tipo(d.tipo));
     }
     linha("fn " + f.nome + "(" + ps + ") -> " + tipo(f.tipo) + " {");
@@ -228,7 +228,7 @@ class GeradorRust {
     linha("}");
   }
 
-  // todas as variáveis são declaradas no começo com let mut e o valor padrão do tipo
+  // todas as variaveis sao declaradas no começo com let mut e o valor padrao do tipo
   void vars(List<DeclVar> ds) {
     for (DeclVar d : ds)
       linha("let mut " + d.nome + ": " + tipo(d.tipo) + " = " + padrao(d.tipo) + ";");
@@ -239,9 +239,9 @@ class GeradorRust {
     for (Comando c : cs) comando(c);
   }
 
-  // traduz cada comando. rust não tem do-while, então vira um loop que testa a condição
-  // no fim e dá break se ela for falsa. no main o return vira o código de saída do
-  // processo, porque o main do rust não devolve valor
+  // traduz cada comando. rust nao tem do-while, entao vira um loop que testa a condiçao
+  // no fim e da break se ela for falsa. no main o return vira o codigo de saida do
+  // processo, porque o main do rust nao devolve valor
   void comando(Comando c) {
     if (c instanceof CmdAtrib) {
       CmdAtrib a = (CmdAtrib) c;
@@ -280,7 +280,7 @@ class GeradorRust {
     }
   }
 
-  // corpo de if/while/loop, um nível a mais de indentação
+  // corpo de if/while/loop, um nivel a mais de indentaçao
   void bloco(List<Comando> cs) {
     nivel++;
     comandos(cs);
@@ -296,8 +296,8 @@ class GeradorRust {
     return s.toString();
   }
 
-  // transforma a expressão em texto. operação binária sai sempre entre parênteses,
-  // igual no Lugosi, assim a ordem das operações continua a mesma
+  // transforma a expressao em texto. operaçao binaria sai sempre entre parenteses,
+  // igual no Lugosi, assim a ordem das operaçoes continua a mesma
   String exp(Exp e) {
     if (e instanceof ExpBin) {
       ExpBin b = (ExpBin) e;
@@ -310,8 +310,8 @@ class GeradorRust {
     } else if (e instanceof ExpNum) {
       String t = ((ExpNum) e).texto;
       if (t.indexOf('.') >= 0 || t.indexOf('E') >= 0)
-        // literal com fração/expoente: truncado para inteiro, como numa
-        // atribuição de double para int em C/Java
+        // literal com fraçao/expoente e truncado para inteiro, como numa
+        // atribuiçao de double para int em C/Java
         return "(" + t + "_f64 as i64)";
       return t;
     } else {
@@ -322,17 +322,17 @@ class GeradorRust {
 
 PARSER_END(Lugosi)
 
-/* Análise léxica */
+/* Analise lexica */
 
-// espaço em branco e quebra de linha são só separadores, o parser nem vê
+// espaço em branco e quebra de linha sao so separadores, o parser nem ve
 SKIP :
 {
   " " | "\t" | "\n" | "\r" | "\f"
 }
 
-/* palavras reservadas (vêm antes de TOKEN_id) */
+/* palavras reservadas (vem antes de TOKEN_id) */
 // quando um texto casa com dois tokens do mesmo tamanho o javacc fica com o que foi
-// declarado primeiro, por isso "while" vira WHILE e não ID. já "whilex" vira ID
+// declarado primeiro, por isso "while" vira WHILE e nao ID. ja "whilex" vira ID
 // porque o javacc sempre pega o maior match
 TOKEN :
 {
@@ -350,7 +350,7 @@ TOKEN :
 | < FALSE: "false" >
 }
 
-/* símbolos */
+/* simbolos */
 TOKEN :
 {
   < ACHAVES: "{" >
@@ -371,9 +371,9 @@ TOKEN :
 | < IGUAL: "==" >
 }
 
-// os tokens com # são privados, só servem pra montar os outros e nunca chegam no parser.
-// número pode ter parte decimal e expoente (3.14E-2). identificador começa com letra e
-// pode ter _ no meio, mas não no fim e nem dois seguidos
+// os tokens com # sao privados, so servem pra montar os outros e nunca chegam no parser.
+// numero pode ter parte decimal e expoente (3.14E-2). identificador começa com letra e
+// pode ter _ no meio, mas nao no fim e nem dois seguidos
 TOKEN :
 {
   < NUMLITERAL: <DIGITOS> ("." <DIGITOS>)? ("E" ("+" | "-")? <DIGITOS>)? >
@@ -384,11 +384,11 @@ TOKEN :
 | < #LETRAOUDIGITO: <LETRA> | <DIGITO> >
 }
 
-/* Análise sintática com ações semânticas que constroem a AST */
+/* Analise sintatica com açoes semanticas que constroem a AST */
 
-// cada não-terminal vira um método que devolve o pedaço da AST dele. as regras que eram
-// recursivas à esquerda na gramática (VARDECL, SEQCOMANDOS, FUNC...) foram escritas com
-// ( ... )* porque o javacc é LL e não aceita recursão à esquerda
+// cada nao-terminal vira um metodo que devolve o pedaço da AST dele. as regras que eram
+// recursivas a esquerda na gramatica (VARDECL, SEQCOMANDOS, FUNC...) foram escritas com
+// ( ... )* porque o javacc e LL e nao aceita recursao a esquerda
 
 // LUGOSI -> MAIN FUNC?
 Programa Lugosi() :
@@ -433,8 +433,8 @@ ArrayList<Comando> SeqComandos() :
   { return cs; }
 }
 
-// atribuição e chamada começam as duas com ID, então precisa do LOOKAHEAD(2) pra olhar
-// o token seguinte: se for := é atribuição, se for ( é chamada
+// atribuiçao e chamada começam as duas com ID, entao precisa do LOOKAHEAD(2) pra olhar
+// o token seguinte. ATRIB depois do ID quer dizer atribuiçao e APARENTESES quer dizer chamada
 Comando Comando() :
 { Token t; Exp e; ArrayList<Exp> args = new ArrayList<Exp>(); ArrayList<Comando> cs; }
 {
@@ -475,7 +475,7 @@ Exp Exp() :
 }
 
 // FATOR -> TOKEN_id | TOKEN_id "(" LISTAEXP? ")" | TOKEN_numliteral | "true" | "false"
-// mesmo esquema do Comando, ID seguido de ( é chamada e ID sozinho é variável
+// mesmo esquema do Comando, ID seguido de ( e chamada e ID sozinho e variavel
 Exp Fator() :
 { Token t; ArrayList<Exp> args = new ArrayList<Exp>(); }
 {
