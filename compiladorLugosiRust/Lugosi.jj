@@ -3,7 +3,6 @@ import java.io.*;
 import java.util.*;
 public class Lugosi {
 
-  // pra usar roda java Lugosi programa.lug
   // faz o parse montando a AST, percorre a arvore gerando o rust e salva em programa.rs
   public static void main(String args[]) throws IOException {
     Lugosi compilador = new Lugosi(new FileInputStream(args[0]));
@@ -26,7 +25,7 @@ public class Lugosi {
 
 }
 
-/* Arvore Sintatica Abstrata (AST) */
+/* arvore sintatica abstrata AST */
 
 // cada classe aqui e um tipo de no da arvore que o parser monta nas açoes semanticas
 
@@ -128,8 +127,6 @@ class CmdPrint extends Comando {
 
 /* Expressoes */
 
-// na gramatica toda operaçao binaria vem entre parenteses, (a + b), entao nao tem
-// problema de precedencia e o ExpBin sozinho serve pra todos os operadores
 abstract class Exp {}
 
 class ExpBin extends Exp {

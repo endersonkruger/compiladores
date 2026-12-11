@@ -6,22 +6,6 @@ main {
   var int p;
   var bool ok;
 
-  limite := limiteBusca();
-
-  maior := 0;
-  quem := 0;
-  x := 1;
-  while (((x < limite) || (x == limite))) do {
-    p := collatz(x);
-    if ((p > maior)) {
-      maior := p;
-      quem := x;
-    };
-    x := (x + 1);
-  };
-  print(quem);
-  print(maior);
-
   x := 100;
   do {
     if (palindromo(x)) {
@@ -39,27 +23,6 @@ main {
 
   relatorio(3);
   return 0;
-}
-
-function int limiteBusca() {
-  return 30;
-}
-
-function int collatz(int n) {
-  var int passos;
-  var bool par;
-  passos := 0;
-  while ((n > 1)) do {
-    par := ehPar(n);
-    if (par) {
-      n := (n / 2);
-    };
-    if ((par == false)) {
-      n := ((3 * n) + 1);
-    };
-    passos := (passos + 1);
-  };
-  return passos;
 }
 
 function bool ehPar(int n) {
